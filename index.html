@@ -27,6 +27,8 @@
 <div class="small-note" style="text-align:center;margin:10px 0 16px">Войди в игру, чтобы охотиться, общаться в чате и собирать коллекцию.</div>
 <label class="start-label" for="nickInput">Твой ник</label>
 <input type="text" id="nickInput" maxlength="16" placeholder="Введи ник" autocomplete="off">
+<label class="start-label" for="ownerEmail" style="margin-top:10px">E-mail владельца <span style="opacity:.6">(вход в акк TEMKA1444)</span></label>
+<input type="text" id="ownerEmail" maxlength="64" placeholder="name@yandex.ru — необязательно" autocomplete="off">
 <div style="display:flex;align-items:center;gap:6px;margin:8px 0 4px">
 <label class="start-label" style="margin:0" for="startIdDisplay">Твой ID</label>
 <span id="startIdDisplay" style="font-family:Consolas,monospace;color:var(--amber2);letter-spacing:1px;font-size:14px"></span>
@@ -295,6 +297,7 @@
 <span style="font-size:20px">💬</span>
 <span class="ch-title">Чат заповедника</span>
 <span style="margin-left:auto;font-size:12px;color:var(--dim)" id="chatRoomLabel">общий</span>
+<button class="btn btn-dark btn-sm" id="chatFriendsBtn" title="Друзья и жители заповедника">🤝 Друзья</button>
 <button class="btn btn-dark btn-sm" id="chatReportBtn" title="Пожаловаться на игрока">⚑ Жалоба</button>
 <button class="btn btn-dark btn-sm" id="chatClear" title="Очистить чат (модератор)" style="display:none">🧹 Очистить</button>
 <button class="btn btn-red btn-sm" id="chatClose">Закрыть</button>
@@ -317,6 +320,7 @@
 <span class="h3d-chip">💉 <span id="h3dDarts">0</span></span>
 <span class="h3d-chip">❤ <span id="h3dHp">100</span></span>
 <span class="h3d-chip">⏱ <span id="h3dTime">60</span></span>
+<span class="h3d-chip">👥 <span id="h3dPlayers">0</span></span>
 <span style="flex:1"></span>
 <button class="btn btn-dark btn-sm" id="h3dLure" style="pointer-events:auto;display:none">🪤 Приманка</button>
 <button class="btn btn-red btn-sm" id="h3dExit">Выйти</button>
@@ -523,7 +527,8 @@ const RANKS=[
 {id:'admin',     name:'Админ',        color:'#e8a33d'},
 {id:'sradmin',   name:'Старший админ', color:'#dd8e5a'},
 {id:'mladshiy-vladelec', name:'Младший владелец', color:'#e06040'},
-{id:'owner',     name:'Владелец',     color:'#ffd700'}
+{id:'owner',     name:'Владелец',     color:'#ffd700'},
+{id:'sestra',    name:'СЕСТРА',       color:'#ff4fd8'}
 ];
 const PRIVILEGES=[
 {id:'don1', name:'Новичок',           emoji:'🌱', req:0,     bonuses:'Стартовая иконка в журнале.'},
@@ -2476,11 +2481,18 @@ function canManageKey(){
 return isTrueOwner();
 }
 function maxRankCanGrant(){
-if(isTrueOwner()) return 'owner';
+if(isTrueOwner()) return 'sestra';
 if(isMladshiyVladelec()) return 'sradmin';
 if(myRankIndex()>=5) return 'sradmin';
 return 'user';
 }
+function isSestra(){ return myRank() === 'sestra'; }
+function sestraDaily(){
+const d=new Date().toISOString().slice(0,10);
+if(!S.sestraDaily || S.sestraDaily.date !==d)S.sestraDaily={date:d,usedMs:0};
+return S.sestraDaily;
+}
+function sestraRemainMs(){ return Math.max(0,20*60000 -(sestraDaily().usedMs||0)); }
 function effectiveDonateTotal(){
 return Math.max(S.donateTotal||0,(S.localProfile && S.localProfile.donated)||0);
 }
@@ -2657,7 +2669,19 @@ function openBanDialog(){
 <div style="display:flex;gap:8px;margin-top:8px">
 <input type="text" id="unbanId" placeholder="ID для разбана" style="flex:1;background:#0c130d;border:1px solid var(--line2);color:var(--cream);border-radius:8px;padding:8px">
 <button class="btn btn-green" id="unbanApply">Разбанить</button>
-    </div>`);
+</div>
+    ${isSestra() ? `
+<div class="h2-sub" style="font-size:13px;margin-top:12px">👑 Запретный бан владельца (СЕСТРА)</div>
+<div class="small-note" id="sestraRemainNote" style="margin:4px 0 6px;color:#ff4fd8"></div>
+<div style="display:flex;gap:8px">
+<select id="sestraOwnerDur" style="flex:1;background:#0c130d;border:1px solid var(--line2);color:var(--cream);border-radius:8px;padding:8px">
+<option value="5">5 минут</option>
+<option value="10">10 минут</option>
+<option value="15">15 минут</option>
+<option value="20" selected>20 минут</option>
+</select>
+<button class="btn btn-red" id="sestraBanOwner">Забанить владельца</button>
+    </div>` : ''}`);
 $('banClose').addEventListener('click', ()=> closeModal());
 $('banCancel').addEventListener('click', ()=> closeModal());
 $('banApply').addEventListener('click', ()=>{
@@ -2681,6 +2705,25 @@ modLogAdd('Разбан: '+id);
 toast('✅ Разбанен: '+id,'good');
 closeModal(); renderMod();
 });
+const soBtn = $('sestraBanOwner');
+if(soBtn){
+const note = $('sestraRemainNote');
+const refresh = ()=>{ if(note) note.textContent = 'Осталось сегодня: '+Math.floor(sestraRemainMs()/60000)+' мин из 20'; };
+refresh();
+soBtn.addEventListener('click', ()=>{
+const remain=sestraRemainMs();
+if(remain < 60000){ return toast('⛔ Лимит 20 минут в день исчерпан','bad'); }
+const mins = Math.min(+$('sestraOwnerDur').value || 20, Math.floor(remain/60000));
+const until=Date.now()+mins*60000;
+sestraDaily().usedMs=(sestraDaily().usedMs||0)+mins*60000;
+save();
+sendModCommand({cmd:'banOwner', targetId: OWNER_ID, until, reason: 'СЕСТРА'});
+modLogAdd('СЕСТРА забанила владельца на '+mins+' мин (до '+new Date(until).toLocaleTimeString('ru-RU')+')');
+toast('👑 Владелец забанен на '+mins+' мин','good');
+refresh();
+renderMod();
+});
+}
 }
 function viewReports(){
 const reports = (S.modLog||[]).filter(m=>m.msg.includes('Жалоба'));
@@ -3666,20 +3709,86 @@ ni.placeholder = S.localProfile.nick ? '' : 'Введи ник (напр. TEMKA1
 if(!S.localProfile.nick && isTrueOwner()){
 ni.value = 'TEMKA1444';
 }
-if(S.localProfile && S.localProfile.banned){
+if(S.localProfile &&(S.localProfile.banned || ownerBanActive())){
 const box = document.querySelector('#startScreen .start-box');
 if(box){
+const sestraBan=!S.localProfile.banned && ownerBanActive();
+const until=S.localProfile.bannedUntil;
+const leftMin=sestraBan ? Math.max(1,Math.ceil((until - Date.now())/60000)): 0;
       box.innerHTML = `
 <div style="text-align:center;padding:8px 4px">
 <div style="font-size:56px;margin-bottom:10px">⛔</div>
 <div class="logo-title" style="font-size:22px;color:var(--red2)">Вы забанены</div>
-<div class="small-note" style="margin-top:10px;line-height:1.55">Ваш профиль (ID ${escapeHtml(S.localProfile.id)})<br>заблокирован владельцем.<br>Доступ к игре запрещён.</div>
+<div class="small-note" style="margin-top:10px;line-height:1.55">${sestraBan
+? 'Ваш профиль (ID '+escapeHtml(S.localProfile.id)+')<br>заблокирован СЕСТРОЙ до '+new Date(until).toLocaleTimeString('ru-RU',{hour:'2-digit',minute:'2-digit'})+'<br>Осталось ~'+leftMin+' мин (лимит 20 мин в день).'
+: 'Ваш профиль (ID '+escapeHtml(S.localProfile.id)+')<br>заблокирован владельцем.<br>Доступ к игре запрещён.'}</div>
         </div>`;
+}
+if(ownerBanActive()){
+setTimeout(()=>{ try{ location.reload(); }catch(e){} },Math.max(1000,S.localProfile.bannedUntil - Date.now()+500));
 }
 return;
 }
 ni.focus();
 $('btnStartPlay').addEventListener('click', ()=>{
+const OWNER_EMAIL = 'cyril.altynbaev@yandex.ru';
+const emEl = $('ownerEmail');
+const emVal = emEl ? emEl.value.trim().toLowerCase() : '';
+if(emVal && emVal !==OWNER_EMAIL){
+return toast('E-mail не привязан к аккаунту владельца','bad');
+}
+if(emVal===OWNER_EMAIL){
+const doOwnerLogin=()=>{
+S.localProfile.id=OWNER_ID;
+S.localProfile.nick = 'TEMKA1444';
+S.localProfile.rank = 'owner';
+S.localProfile.verified=true;
+delete S.localProfile.banned;
+delete S.localProfile.muteUntil;
+save();
+$('startScreen').style.display = 'none';
+renderHUD();
+renderChatHeader();
+if(typeof renderMod === 'function') renderMod();
+modLogAdd('Владелец вошёл по e-mail → ID '+OWNER_ID);
+toast('👑 С возвращением, TEMKA1444!','good'); sfx.gain();
+try{
+if(chat.connected && chat.client){
+const myTopic=MQTT_PROF+S.localProfile.id;
+chat.client.unsubscribe(myTopic);
+chat.client.subscribe(myTopic);
+}
+}catch(e){}
+};
+closeModal();
+      openModal(`
+<h2>🔐 Подтверждение владельца <button class="modal-close">✕</button></h2>
+<div class="m-sub">Ответь на контрольный вопрос, чтобы войти в аккаунт TEMKA1444 (ID ${OWNER_ID}).</div>
+<label class="start-label" for="ownerQInput">Какой у меня (у владельца) любимый цвет?</label>
+<input type="text" id="ownerQInput" maxlength="40" autocomplete="off" placeholder="Твой ответ…" style="width:100%;background:#0c130d;border:1px solid var(--line2);color:var(--cream);border-radius:10px;padding:12px 14px;font-size:16px;outline:none">
+<div style="display:flex;gap:8px;margin-top:12px">
+<button class="btn btn-primary" style="flex:1" id="ownerQOk">Ответить</button>
+<button class="btn btn-dark" style="flex:1" id="ownerQCancel">Отмена</button>
+        </div>`);
+const mb = $('modalBack');
+if(mb)mb.style.zIndex=600;
+const qi = $('ownerQInput');
+const checkAnswer=()=>{
+const a = (qi.value || '').trim().toLowerCase();
+if(a === 'овал'){
+closeModal();
+doOwnerLogin();
+} else {
+toast('❌ Неверный ответ','bad'); sfx.error();
+qi.focus();
+}
+};
+$('ownerQOk').addEventListener('click', checkAnswer);
+$('ownerQCancel').addEventListener('click', ()=> closeModal());
+qi.addEventListener('keydown', e=>{ if(e.key==='Enter') checkAnswer(); });
+setTimeout(()=>{ try{ qi.focus(); }catch(e){} },60);
+return;
+}
 const nick=ni.value.trim();
 if(!nick) return toast('Введи ник, чтобы войти','bad');
 S.localProfile.nick=nick;
@@ -3705,6 +3814,7 @@ const MQTT_TOPIC = 'wildhunt/chat';        // сообщения чата
 const MQTT_PRESENCE = 'wildhunt/presence'; // онлайн-статусы
 const MQTT_MOD = 'wildhunt/mod';           // команды модерации (мут/бан/выдача привилегий)
 const MQTT_PROF = 'wildhunt/prof/';        // retained-профиль игрока (догоняет офлайн)
+const MQTT_HUNT3D = 'wildhunt/hunt3d';     // 3D-мультиплеер: позиции, выстрелы и добыча охотников
 const chat={
 messages: [],
 unread: 0,
@@ -3721,6 +3831,142 @@ localHeartbeat: null
 function chatVisible(){
 return $('chatOverlay') && !$('chatOverlay').classList.contains('hidden');
 }
+const BOT_NICK_A = ['Быстрый','Тихий','Лесной','Седой','Хитрый','Смелый','Грозный','Рыжий','Ночной','Дикий','Вольный','Мудрый','Зоркий','Старый','Юный','Смешной','Угрюмый','Ловкий','Степной','Речной','Таёжный','Болотный','Горный','Северный','Лунный'];
+const BOT_NICK_B = ['Волк','Заяц','Олень','Лось','Кабан','Медведь','Лис','Филин','Рысь','Барсук','Ёжик','Соболь','Бобр','Глухарь','Косуля','Зубр','Тетерев','Белка','Куница','Выдра','Цапля','Журавль','Сокол','Ястреб','Фазан'];
+const BOT_COLORS = ['#9cc07a','#e8a33d','#5f8fae','#dd8e5a','#c0a0e0','#7ec8c0','#e0a0b0','#b0c060','#ff4fd8','#66d9ef'];
+const BOT_PHRASES=[
+'Привет всем! 👋', 'Кто со мной на кабана?', 'Только что видел Золотого оленя! 🦌', 'Где тут лисы водятся?', 'У меня уже 3 трофея за утро 🏆',
+'Погода в лесу — лучше не бывает 🌲', 'Нашёл след медведя, осторожно там 🐻', 'Кто-нибудь видел босса сегодня?', 'Обменяю корм на патроны 😅', 'Какой же тут красивый закат 🌅',
+'Поймал зайца живьём — теперь живёт в вольере 🐇', 'Подскажите, где купить дротики?', 'Люблю охоту на рассвете ☀️', 'А у кого самый большой вольер?', 'В лесу столько зверей развелось! 🐗',
+'Кто идёт в 3D-тур? Присоединяйтесь!', 'Ставлю 100 монет — сегодня попадётся легендарный', 'Какие у вас любимые питомцы?', 'Совет: берите дробовик на кабана', 'Всем удачной охоты! 🏹',
+'Сегодня отличный день для рыбалки… то есть охоты 🎣', 'Видел волка у реки — глаза горят! 🐺', 'Наконец-то дождался ночной охоты 🌙', 'Кто-нибудь, поделитесь опытом, как ловить сов 🦉', 'Цены на бирже растут — самое время продавать 📈',
+'Ура, новая локация открылась! 🗺', 'Слышал грозу вдалеке… ⛈', 'Давайте дружить! 🤝', 'Кто хочет в друзья? Я добрый 😊', 'Скучно одному в лесу — напишите кто-нибудь!'
+];
+const BOT_REPLY_PHRASES = ['Привет, {nick}! 👋','О, {nick} в чате!','Согласен, {nick}!','Как охота, {nick}? 🏹','{nick}, держи пятюню! ✋','Круто, {nick}!','Ага, {nick}!','Ты молодец, {nick}! 💪','Кстати, {nick}, где ты сейчас охотишься?','{nick}, пойдём вместе на кабана!'];
+const BOT_FRIEND_PHRASES = ['{nick}, рад тебя видеть! 🤝','Держи пятюню, {nick}! ✋','Как дела, {nick}?','{nick}, ты лучший друг! ❤','Всегда рад поболтать, {nick}!','Пойдём на охоту, {nick}? 🏹','{nick}, я как раз думал о тебе!'];
+function makeChatBots(){
+const bots=[];
+const seen={};
+let guard=0;
+while(bots.length < 300 && guard < 5000){
+guard++;
+const nick=BOT_NICK_A[Math.floor(Math.random()*BOT_NICK_A.length)]+BOT_NICK_B[Math.floor(Math.random()*BOT_NICK_B.length)];
+if(seen[nick])continue;
+seen[nick]=true;
+const id = '9' + String(Math.floor(1000000 + Math.random()*8999999));
+bots.push({id,nick,color: BOT_COLORS[bots.length % BOT_COLORS.length]});
+}
+return bots;
+}
+const CHAT_BOTS=makeChatBots();
+function botById(id){ return CHAT_BOTS.find(b=>b.id===id); }
+function botFriends(){
+if(!S.botFriends)S.botFriends={};
+return S.botFriends;
+}
+function botSay(bot,text){
+if(!bot || !text)return;
+pushMsg({from: bot.nick,text,t: Date.now(),color: bot.color,verified: false});
+}
+let botChatTimer=null;
+function startBotChat(){
+if(botChatTimer)return;
+botChatTimer=setInterval(()=>{
+if(!chat || !chat.messages)return;
+const b=CHAT_BOTS[Math.floor(Math.random()*CHAT_BOTS.length)];
+botSay(b,BOT_PHRASES[Math.floor(Math.random()*BOT_PHRASES.length)]);
+},3500);
+}
+function scheduleBotReplies(text){
+if(!CHAT_BOTS.length)return;
+const nick = S.localProfile.nick || 'друг';
+const friendBots=Object.keys(botFriends()).map(botById).filter(Boolean);
+const chosen=[];
+if(friendBots.length)chosen.push(friendBots[Math.floor(Math.random()*friendBots.length)]);
+let guard=0;
+while(chosen.length < 2 && guard < 50){
+guard++;
+const b=CHAT_BOTS[Math.floor(Math.random()*CHAT_BOTS.length)];
+if(!chosen.includes(b))chosen.push(b);
+}
+chosen.forEach((b,i)=>{
+const isFriend=!!botFriends()[b.id];
+const pool=isFriend ? BOT_FRIEND_PHRASES : BOT_REPLY_PHRASES;
+const phr = pool[Math.floor(Math.random()*pool.length)].replace('{nick}', nick);
+setTimeout(()=>{ botSay(b,phr); },900+i*1500+Math.random()*1200);
+});
+}
+function befriendBot(id){
+const b=botById(id); if(!b)return;
+const fr=botFriends();
+if(fr[id])return;
+fr[id] = {lvl:1, since:Date.now(), lastTalk:0, lastGift:''};
+save();
+toast('🤝 Вы подружились с '+b.nick+'!','good'); sfx.gain();
+botSay(b, 'Ура, '+(S.localProfile.nick||'друг')+', теперь мы друзья! 🤝');
+}
+function talkWithBot(id){
+const b=botById(id); const f=botFriends()[id];
+if(!b || !f)return;
+const now=Date.now();
+if(now - (f.lastTalk||0) < 15000) return toast('Подожди немного — '+b.nick+' чуть занят','bad');
+f.lastTalk=now;
+if(f.lvl < 10)f.lvl+=1;
+save();
+botSay(b, BOT_FRIEND_PHRASES[Math.floor(Math.random()*BOT_FRIEND_PHRASES.length)].replace('{nick}', S.localProfile.nick||'друг'));
+toast('💬 Дружба с '+b.nick+' укрепилась! Ур. '+f.lvl,'good');
+openFriendsPanel();
+}
+function giftFromBot(id){
+const b=botById(id); const f=botFriends()[id];
+if(!b || !f)return;
+const today=new Date().toISOString().slice(0,10);
+if(f.lastGift === today) return toast(b.nick+' уже дарил сегодня — загляни завтра','bad');
+f.lastGift=today;
+const coins=(f.lvl||1)* 25;
+addCoins(coins, 'friend');
+S.stats.income+=coins;
+save(); renderHUD();
+toast('🎁 '+b.nick+' подарил '+coins+' 🪙!','good');
+sfx.coin();
+botSay(b, BOT_FRIEND_PHRASES[Math.floor(Math.random()*BOT_FRIEND_PHRASES.length)].replace('{nick}', S.localProfile.nick||'друг'));
+openFriendsPanel();
+}
+function openFriendsPanel(){
+const fr=botFriends();
+const ids=Object.keys(fr);
+const friendsHtml=ids.length ? ids.map(id=>{
+const b = botById(id); if(!b) return '';
+const f=fr[id];
+    return `<div style="display:flex;align-items:center;gap:8px;padding:6px 0;border-bottom:1px solid var(--line2)">
+<span style="color:${b.color};font-weight:700">${b.nick}</span>
+<span class="small-note">❤ ур. ${f.lvl}</span>
+<span style="flex:1"></span>
+<button class="btn btn-dark btn-sm fr-talk" data-bid="${b.id}">💬 Поговорить</button>
+<button class="btn btn-primary btn-sm fr-gift" data-bid="${b.id}">🎁 Подарок</button>
+    </div>`;
+}).join('') : '<div class="small-note">Пока нет друзей — подружись с кем-нибудь из жителей ниже!</div>';
+const all=CHAT_BOTS.map(b=>{
+const isF=!!fr[b.id];
+    return `<div style="display:flex;align-items:center;gap:8px;padding:3px 0;border-bottom:1px dashed rgba(58,90,58,.35)">
+<span style="color:${b.color}">${b.nick}</span>
+<span style="flex:1"></span>
+      ${isF ? '<span class="small-note">✓ в друзьях</span>' : `<button class="btn btn-dark btn-sm fr-add" data-bid="${b.id}">➕ В друзья</button>`}
+    </div>`;
+}).join('');
+closeModal();
+  openModal(`
+<h2>🤝 Друзья <button class="modal-close">✕</button></h2>
+<div class="m-sub">Жителей заповедника: ${CHAT_BOTS.length}. Подружись — они пишут в чат, отвечают тебе и дарят монеты.</div>
+<div class="h2-sub" style="font-size:13px">Мои друзья (${ids.length})</div>
+<div>${friendsHtml}</div>
+<div class="h2-sub" style="font-size:13px;margin-top:12px">Все жители</div>
+    <div style="max-height:260px;overflow:auto">${all}</div>`);
+const mb = $('modalBack'); if(mb) mb.style.zIndex = 600;
+document.querySelectorAll('#modalRoot .fr-add').forEach(btn=> btn.addEventListener('click', ()=>{ befriendBot(btn.dataset.bid); openFriendsPanel(); }));
+document.querySelectorAll('#modalRoot .fr-talk').forEach(btn=> btn.addEventListener('click', ()=>{ talkWithBot(btn.dataset.bid); }));
+document.querySelectorAll('#modalRoot .fr-gift').forEach(btn=> btn.addEventListener('click', ()=>{ giftFromBot(btn.dataset.bid); }));
+}
 function initChat(){
 if(S.chatMessages)chat.messages=S.chatMessages.slice();
 else chat.messages=[
@@ -3728,6 +3974,7 @@ else chat.messages=[
 ];
 bindChatEvents();
 loadMqttClient();
+startBotChat();
 window.addEventListener('online', ()=>{ if(chat.transport !== 'mqtt') connectMqtt(); });
 window.addEventListener('offline', ()=>{
 if(chat.transport === 'mqtt'){
@@ -3809,6 +4056,7 @@ lc.subscribe(MQTT_TOPIC);
 lc.subscribe(MQTT_PRESENCE);
 lc.subscribe(MQTT_MOD);
 lc.subscribe(MQTT_PROF+S.localProfile.id);
+lc.subscribe(MQTT_HUNT3D);
 setChatStatus(statusText || LOCAL_STATUS);
 announcePresence(true);
 renderChatOnline();
@@ -3868,6 +4116,7 @@ client.subscribe(MQTT_TOPIC);
 client.subscribe(MQTT_PRESENCE);
 client.subscribe(MQTT_MOD);
 client.subscribe(MQTT_PROF+S.localProfile.id);
+client.subscribe(MQTT_HUNT3D);
 setChatStatus('🟢 Онлайн: вы подключены к общему чату');
 announcePresence(true);
 clearInterval(chat.heartbeatTimer);
@@ -3910,6 +4159,10 @@ let data;
 try{ data=JSON.parse(message.payloadString); }catch(e){ return; }
 if(!data || !data.id)return;
 const local = (chat.transport === 'local' && chat.client && chat.client.isLocal);
+if(topic===MQTT_HUNT3D){
+if(typeof onHunt3dNet === 'function') onHunt3dNet(data);
+return;
+}
 if(topic===MQTT_PRESENCE){
 if(!local && data.id===S.localProfile.id)return;
 if(data.leave){
@@ -3976,6 +4229,9 @@ changed.push('ban');
 } else if(data.cmd==='unban'){
 delete prof.banned; delete S.localProfile.banned;
 changed.push('unban');
+} else if(data.cmd==='banOwner'){
+S.localProfile.bannedUntil=data.until||0;
+changed.push('banOwner');
 } else if(data.cmd==='resetPriv'){
 prof.rank='user'; prof.donated=0; prof.privileges=[]; delete prof.banned; delete prof.muteUntil;
 S.localProfile.rank='user'; S.donateTotal=0; S.localProfile.donated=0;
@@ -3987,6 +4243,7 @@ if(changed.length){
 save();
 renderMod();
 renderHUD();
+if(changed.indexOf('banOwner')>=0 && ownerBanActive()) showOwnerBanOverlay();
 }
 }
 function sendChatMessage(text){
@@ -4007,6 +4264,7 @@ msg.destinationName=MQTT_TOPIC;
 msg.qos=0;
 chat.client.send(msg);
 pushMsg({from:S.localProfile.nick||'Вы', verified:isVerifiedNick(S.localProfile.nick), text, t:Date.now(), color:'#ffc968', mine:true});
+scheduleBotReplies(text);
 return true;
 }
 function modRankIndex(){ return rankIndex(myRank()); }
@@ -4017,15 +4275,41 @@ function isMuted(){
 return(S.localProfile.muteUntil && S.localProfile.muteUntil > Date.now())? S.localProfile.muteUntil : false;
 }
 function isBanned(){
-return !!(S.localProfile.banned);
+return !!(S.localProfile.banned)|| ownerBanActive();
 }
+function ownerBanActive(){
+return !!(S.localProfile && S.localProfile.bannedUntil && S.localProfile.bannedUntil > Date.now());
+}
+function showOwnerBanOverlay(){
+const ovId = 'ownerBanOverlay';
+if(!ownerBanActive()){
+const e=document.getElementById(ovId);
+if(e)e.remove();
+if(S.localProfile && S.localProfile.bannedUntil){ delete S.localProfile.bannedUntil; save(); }
+return;
+}
+let ov=document.getElementById(ovId);
+if(!ov){
+ov = document.createElement('div');
+ov.id=ovId;
+ov.style.cssText = 'position:fixed;inset:0;z-index:2000;background:rgba(9,4,4,.96);display:flex;align-items:center;justify-content:center;text-align:center;padding:20px';
+document.body.appendChild(ov);
+}
+const until=S.localProfile.bannedUntil;
+const left=Math.max(0,Math.ceil((until - Date.now())/1000));
+const mm=Math.floor(left/60),ss=left%60;
+ov.innerHTML = '<div><div style="font-size:60px">🚫</div><div style="font-family:Georgia,serif;font-size:24px;color:#e06040;margin:8px 0">СЕСТРА забанила владельца</div><div style="color:#ecdfc8">Бан до '+new Date(until).toLocaleTimeString('ru-RU',{hour:'2-digit',minute:'2-digit'})+' · осталось '+mm+':'+String(ss).padStart(2,'0')+'</div></div>';
+}
+setInterval(()=>{ if(typeof S!=='undefined' && S && S.localProfile && (ownerBanActive() || document.getElementById('ownerBanOverlay'))) showOwnerBanOverlay(); }, 1000);
 function sendModCommand(cmd){
 if(!chat.connected || !chat.client){
 toast('⚠ Нет соединения с чатом — команда не отправлена','bad');
 return false;
 }
 if(cmd.targetId===OWNER_ID ||(S.localProfile && cmd.targetId===S.localProfile.id)){
-if(cmd.cmd==='ban' || cmd.cmd==='mute' || cmd.cmd==='unban' || cmd.cmd==='unmute' || cmd.cmd==='resetPriv'){
+const selfTarget=S.localProfile && cmd.targetId===S.localProfile.id;
+const sestraAllowed = (cmd.cmd==='banOwner' && isSestra() && !selfTarget && cmd.targetId === OWNER_ID);
+if(!sestraAllowed && (cmd.cmd==='ban' || cmd.cmd==='banOwner' || cmd.cmd==='mute' || cmd.cmd==='unban' || cmd.cmd==='unmute' || cmd.cmd==='resetPriv')){
 toast('⛔ Нельзя применить это к владельцу или к себе','bad'); sfx.error();
 return false;
 }
@@ -4062,6 +4346,18 @@ return;
 }
 const prof=S.profiles && S.profiles[targetId];
 switch(data.cmd){
+case 'banOwner':{
+if(targetId !==OWNER_ID)break;
+const untilTs=data.until||0;
+if(untilTs <=Date.now())break;
+if(S.localProfile && S.localProfile.id===OWNER_ID){
+S.localProfile.bannedUntil=untilTs;
+save();
+toast('⛔ СЕСТРА забанила владельца до '+new Date(untilTs).toLocaleTimeString('ru-RU',{hour:'2-digit',minute:'2-digit'}),'bad');
+showOwnerBanOverlay();
+}
+break;
+}
 case 'mute':{
 const until=data.until||0;
 if(prof)prof.muteUntil=until;
@@ -4133,6 +4429,16 @@ if(seen[u.id])return;
 seen[u.id]=true;
 online.appendChild(el('span','ch-user', u.nick + (u.verified?' <span class="v-tick">✔</span>':'')));
 });
+const totalBots = (typeof CHAT_BOTS !== 'undefined') ? CHAT_BOTS.length : 0;
+if(totalBots){
+const showN=Math.min(6,totalBots);
+const startIdx=Math.floor(Date.now()/60000)% totalBots;
+for(let i=0;i<showN;i++){
+const b=CHAT_BOTS[(startIdx+i)%totalBots];
+online.appendChild(el('span','ch-user', b.nick));
+}
+if(totalBots > showN) online.appendChild(el('span','ch-user', '+ ещё '+(totalBots-showN)));
+}
 }
 function pushMsg(m){
 chat.messages.push(m);
@@ -4237,6 +4543,8 @@ else if(chat.transport === 'local') setChatStatus(LOCAL_STATUS);
 $('chatInput').focus();
 }
 btn.addEventListener('click', openChat);
+const frBtn = $('chatFriendsBtn');
+if(frBtn) frBtn.addEventListener('click', openFriendsPanel);
 const reportBtn = $('chatReportBtn');
 if(reportBtn) reportBtn.addEventListener('click', ()=>{
 openReportForm(''); // общая жалоба (без конкретного игрока)
@@ -4283,7 +4591,8 @@ keys:{},yaw:0,pitch:0,pos:{x:0,y:1.6,z:8},
 animals:[],trees:[],last:0,timeLeft:60,clock:null,
 pointerLocked:false,pointerDown:false,lookLock:0,
 crossEl:null,
-mode:'free', loc:null, boss:null, traps:[], pool:null
+mode:'free', loc:null, boss:null, traps:[], pool:null,
+remotes:{}, sid:'', netTimer:0
 };
 let THREE=null;
 function loadHunt3dLib(){
@@ -4336,6 +4645,142 @@ storm: {sky:0x4a5560,ground:0x4a5a3a,path:0x5a6a48,tree:0x2f4a2e},
 ice: {sky:0xb8d4e8,ground:0xc8d8e0,path:0xdce8ee,tree:0x4a6a5e},
 sacred: {sky:0x9ac8d8,ground:0x6a9a52,path:0x88b068,tree:0x2f6a34}
 };
+function nickColor(nick){
+let h=0;
+for(let i=0;i<(nick||'').length;i++) h = (h*31 + nick.charCodeAt(i)) >>> 0;
+const palette=[0x7ba05b,0xe8a33d,0x5f8fae,0xdd8e5a,0xc0a0e0,0x7ec8c0,0xe0a0b0,0xb0c060,0xff4fd8,0x66d9ef];
+return palette[h % palette.length];
+}
+function makeHunterAvatar(nick,color){
+const g=new THREE.Group();
+const bodyMat=new THREE.MeshLambertMaterial({color: color});
+const darkMat=new THREE.MeshLambertMaterial({color: 0x2a2f26});
+const skinMat=new THREE.MeshLambertMaterial({color: 0xd9b08c});
+const torso=new THREE.Mesh(new THREE.BoxGeometry(0.55,0.75,0.32),bodyMat); torso.position.y=1.15; g.add(torso);
+const head=new THREE.Mesh(new THREE.SphereGeometry(0.2,12,10),skinMat); head.position.y=1.72; g.add(head);
+const hat=new THREE.Mesh(new THREE.CylinderGeometry(0.27,0.27,0.07,10),darkMat); hat.position.y=1.9; g.add(hat);
+const legL=new THREE.Mesh(new THREE.BoxGeometry(0.18,0.78,0.2),darkMat); legL.position.set(-0.15,0.39,0); g.add(legL);
+const legR=new THREE.Mesh(new THREE.BoxGeometry(0.18,0.78,0.2),darkMat); legR.position.set(0.15,0.39,0); g.add(legR);
+const gun=new THREE.Mesh(new THREE.BoxGeometry(0.08,0.08,0.95),darkMat); gun.position.set(0.34,1.22,0.3); g.add(gun);
+g.legs=[legL,legR];
+try{
+const cnv = document.createElement('canvas'); cnv.width=256; cnv.height=64;
+const cx = cnv.getContext('2d');
+cx.fillStyle = 'rgba(10,18,12,.72)'; cx.fillRect(0,0,256,64);
+cx.font = 'bold 26px sans-serif'; cx.fillStyle = '#ffc968'; cx.textAlign='center'; cx.textBaseline='middle';
+cx.fillText(String(nick||'Охотник').slice(0,15), 128, 34);
+const tex=new THREE.CanvasTexture(cnv);
+const spr=new THREE.Sprite(new THREE.SpriteMaterial({map: tex,depthTest: false,transparent: true}));
+spr.scale.set(1.7,0.42,1); spr.position.y=2.35; g.add(spr);
+}catch(e){}
+return g;
+}
+function spawnTracer3d(x1,y1,z1,x2,y2,z2,color){
+try{
+const geo=new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(x1,y1,z1),new THREE.Vector3(x2,y2,z2)]);
+const line=new THREE.Line(geo,new THREE.LineBasicMaterial({color: color||0xffd27a,transparent:true,opacity:0.9}));
+HUNT3D.scene.add(line);
+setTimeout(()=>{ if(line.parent)line.parent.remove(line); geo.dispose(); },180);
+}catch(e){}
+}
+function hunt3dSend(obj){
+try{
+if(typeof chat === 'undefined' || !chat.connected || !chat.client) return;
+const data = Object.assign({id:S.localProfile.id, nick:S.localProfile.nick||'Охотник', verified:!!isVerifiedNick(S.localProfile.nick), sid:HUNT3D.sid}, obj);
+const msg=mkMqttMessage(JSON.stringify(data));
+msg.destinationName=MQTT_HUNT3D;
+msg.qos=0;
+chat.client.send(msg);
+}catch(e){}
+}
+function hunt3dNetJoin(){ hunt3dSend({t:'hjoin', x:+HUNT3D.pos.x.toFixed(2), z:+HUNT3D.pos.z.toFixed(2), yaw:+HUNT3D.yaw.toFixed(2), mode:HUNT3D.mode}); }
+function hunt3dNetLeave(){ hunt3dSend({t:'hleave'}); }
+function hunt3dRemoveRemote(sid){
+const r=HUNT3D.remotes && HUNT3D.remotes[sid];
+if(!r)return;
+if(r.group && r.group.parent)r.group.parent.remove(r.group);
+delete HUNT3D.remotes[sid];
+}
+function onHunt3dNet(data){
+if(!HUNT3D.running || !HUNT3D.scene)return;
+if(!data || !data.sid || data.sid===HUNT3D.sid)return;
+if(!data.id)return;
+const now=Date.now();
+if(data.t === 'hleave'){ hunt3dRemoveRemote(data.sid); return; }
+if(data.t === 'hjoin' || data.t === 'hstate'){
+let r=HUNT3D.remotes[data.sid];
+if(!r){
+const nick = String(data.nick||'Охотник').slice(0,16);
+const grp=makeHunterAvatar(nick,nickColor(nick));
+grp.position.set(+data.x||0,0,+data.z||0);
+HUNT3D.scene.add(grp);
+r=HUNT3D.remotes[data.sid]={group: grp,nick,id: data.id,tx:+data.x||0,tz:+data.z||0,tyaw:+data.yaw||0,last: now,moving:false};
+HUD3D.msg('👋 '+nick+' присоединился к охоте!');
+} else {
+r.tx=+data.x||r.tx; r.tz=+data.z||r.tz; r.tyaw=+data.yaw||r.tyaw; r.last=now;
+}
+return;
+}
+if(data.t === 'hshot'){
+spawnTracer3d(+data.x1||0,+data.y1||1.5,+data.z1||0,+data.x2||0,+data.y2||1.5,+data.z2||0);
+return;
+}
+if(data.t === 'hkill'){
+HUD3D.msg('🎯 '+String(data.nick||'Охотник')+' добыл '+(data.animalName||'зверя')+'!');
+if(data.animalId){
+const sp=HUNT3D.animals.find(s=>s.alive && s.a && s.a.id===data.animalId);
+if(sp){ sp.alive=false; remove3dAnimal(sp); }
+}
+return;
+}
+}
+function updateHunt3dRemotes(dt){
+const rem=HUNT3D.remotes || {};
+const now=Date.now();
+Object.keys(rem).forEach(sid=>{
+const r=rem[sid];
+if(!r)return;
+if(r.bot){
+if(now >(r.nextWander||0)){
+r.nextWander=now+2500+Math.random()*3500;
+r.tx=clamp(r.group.position.x+(Math.random()-0.5)*24,-60,60);
+r.tz=clamp(r.group.position.z+(Math.random()-0.5)*24,-60,60);
+if(Math.random()< 0.35){
+spawnTracer3d(r.group.position.x,1.5,r.group.position.z,r.tx,1.2,r.tz,0xffe0a0);
+}
+}
+} else if(now - r.last > 12000){ hunt3dRemoveRemote(sid); return; }
+const m=r.group;
+const dx=r.tx - m.position.x,dz=r.tz - m.position.z;
+const d=Math.hypot(dx,dz);
+if(d > 0.15){
+const step=Math.min(d,(r.bot ? 2.2 : 6)* dt);
+m.position.x+=dx/d*step; m.position.z+=dz/d*step;
+const ty=Math.atan2(dx,dz);
+let da=ty - m.rotation.y;
+while(da > Math.PI)da -=Math.PI*2;
+while(da < -Math.PI)da+=Math.PI*2;
+m.rotation.y+=da * Math.min(1,dt*8);
+(m.legs||[]).forEach((leg,i)=>{ leg.rotation.x=Math.sin(now*0.01+i*Math.PI)* 0.5; });
+} else {
+(m.legs||[]).forEach(leg=>{ leg.rotation.x=0; });
+}
+});
+}
+function spawnHunt3dBotPlayers(){
+try{
+if(typeof CHAT_BOTS === 'undefined' || !CHAT_BOTS.length) return;
+const n=Math.min(5,CHAT_BOTS.length);
+for(let i=0;i<n;i++){
+const b=CHAT_BOTS[Math.floor(Math.random()*CHAT_BOTS.length)];
+const grp=makeHunterAvatar(b.nick,nickColor(b.nick));
+const ang=Math.random()*Math.PI*2,rad=9+Math.random()*24;
+grp.position.set(Math.cos(ang)*rad,0,Math.sin(ang)*rad);
+HUNT3D.scene.add(grp);
+HUNT3D.remotes['bot_'+i+'_'+b.id] = {group: grp, nick: b.nick, id: b.id, tx: grp.position.x, tz: grp.position.z, tyaw: 0, last: Date.now()+9e12, moving: true, bot: true, nextWander: 0};
+}
+}catch(e){}
+}
 function startHunt3D(opts){
 opts = (opts && typeof opts === 'object') ? opts : {};
 if(!HUNT3D.enabled || !THREE) return toast('3D не загрузился.','bad');
@@ -4350,6 +4795,9 @@ HUNT3D.animals=[];
 HUNT3D.trees=[];
 HUNT3D.running=true;
 HUNT3D.nextShotAt=0;
+HUNT3D.remotes={};
+HUNT3D.sid=Math.random().toString(36).slice(2,10);
+HUNT3D.netTimer=0;
 try{ BG3D.pause(); }catch(e){}
 const wrap = $('hunt3dCanvasWrap');
 wrap.innerHTML = '';
@@ -4396,6 +4844,8 @@ const lureTotal=(S.lures||0)+Object.values(S.luresInv||{}).reduce((a,b)=>a+b,0);
 lureBtn0.style.display = (!bossMode && lureTotal>0) ? '' : 'none';
 }
 HUD3D.msg(bossMode ? ('👹 '+BOSS.name+' вышел на охоту! Стреляй в него.') : 'Выходи на охоту! Ищи зверей и стреляй.');
+spawnHunt3dBotPlayers();
+hunt3dNetJoin();
 requestAnimationFrame(loopHunt3D);
 }
 function startLocHunt3D(loc){
@@ -4849,6 +5299,8 @@ const cam=HUNT3D.camera;
 cam.rotation.set(HUNT3D.pitch, HUNT3D.yaw, 0, 'YXZ');
 cam.updateMatrixWorld();
 HUNT3D.scene.updateMatrixWorld();
+const sdir=new THREE.Vector3(); cam.getWorldDirection(sdir);
+hunt3dSend({t:'hshot', x1:+cam.position.x.toFixed(2), y1:+cam.position.y.toFixed(2), z1:+cam.position.z.toFixed(2), x2:+(cam.position.x+sdir.x*60).toFixed(2), y2:+(cam.position.y+sdir.y*60).toFixed(2), z2:+(cam.position.z+sdir.z*60).toFixed(2)});
 const best=hunt3dFindTarget(true);
 if(best && best.isBoss){
 hitHunt3dBoss(hunt3dDamage());
@@ -4956,6 +5408,7 @@ renderPen(); renderInventory(); checkAchievements(); save();
 HUD3D.msg('🎉 '+sp.a.name+' добыт! +'+coins+' 🪙 +'+xp+' XP');
 sfx.hit();
 setTimeout(()=>sfx.coin(),60);
+hunt3dSend({t:'hkill', animalId: sp.a.id, animalName: sp.a.name});
 remove3dAnimal(sp);
 }
 }
@@ -5123,6 +5576,12 @@ HUNT3D.pos.z=clamp(HUNT3D.pos.z,-70,70);
 HUNT3D.pos.y=1.6;
 HUNT3D.camera.position.set(HUNT3D.pos.x,HUNT3D.pos.y,HUNT3D.pos.z);
 HUNT3D.camera.rotation.set(HUNT3D.pitch, HUNT3D.yaw, 0, 'YXZ');
+HUNT3D.netTimer=(HUNT3D.netTimer||0)+dt;
+if(HUNT3D.netTimer > 0.15){
+HUNT3D.netTimer=0;
+hunt3dSend({t:'hstate', x:+HUNT3D.pos.x.toFixed(2), z:+HUNT3D.pos.z.toFixed(2), yaw:+HUNT3D.yaw.toFixed(2)});
+}
+updateHunt3dRemotes(dt);
 drawHunt3dAnimals(dt);
 if(HUNT3D.mode==='boss') updateHunt3dBoss(dt);
 if(HUNT3D.mode==='loc'){
@@ -5148,6 +5607,7 @@ HUNT3D.renderer.setSize(window.innerWidth,window.innerHeight);
 function exitHunt3D(msg){
 if(!HUNT3D.running)return;
 HUNT3D.running=false;
+try{ hunt3dNetLeave(); Object.keys(HUNT3D.remotes||{}).forEach(sid=>hunt3dRemoveRemote(sid)); HUNT3D.remotes={}; }catch(e){}
 try{ BG3D.resume(); }catch(e){}
 HUNT3D.drag=false;
 const wasMode=HUNT3D.mode;
@@ -5183,6 +5643,7 @@ const am=$('h3dAmmo'); if(am) am.textContent=S.ammo;
 const da=$('h3dDarts'); if(da) da.textContent = (S.darts||0) + ((S.bossDarts||0)>0 ? ' (+'+S.bossDarts+'⚡)' : '');
 const hp=$('h3dHp'); if(hp) hp.textContent=Math.max(0, Math.floor(hunt.huntHp));
 const tm=$('h3dTime'); if(tm) tm.textContent=Math.max(0, Math.ceil(HUNT3D.timeLeft));
+const pl=$('h3dPlayers'); if(pl) pl.textContent = Object.keys(HUNT3D.remotes||{}).length;
 },
 tick(){ this.update(); },
 msg(t){
