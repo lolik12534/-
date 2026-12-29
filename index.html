@@ -57,6 +57,9 @@
 <div class="hud-item" title="Монеты">
 <span class="ico">🪙</span><span id="hudCoins">0</span>
 </div>
+<div class="hud-item" title="Гемы">
+<span class="ico">💎</span><span id="hudGems">0</span>
+</div>
 <div class="hud-item" title="Энергия">
 <span class="ico">⚡</span>
 <div style="width:70px">
@@ -85,6 +88,7 @@
 <button class="nav-btn" data-screen="trophies">🏅 Трофеи</button>
 <button class="nav-btn" data-screen="market">🏪 Рынок</button>
 <button class="nav-btn" data-screen="casino">🎰 Лотерея</button>
+<button class="nav-btn" data-screen="gems">💎 Апгрейдер</button>
 <button class="nav-btn" data-screen="stock">📈 Биржа</button>
 <button class="nav-btn" data-screen="trade">📢 Торги</button>
 <button class="nav-btn" data-screen="mod">🛡 Модерация<span class="unread-badge" id="modUnread" style="display:none">0</span></button>
@@ -239,6 +243,15 @@
 <div class="section-title">Лотерея «Рога и копыта» <span class="title-line"></span></div>
 <div class="section-sub">Купи билет, сорви джекпот. Удача любит смелых!</div>
 <div class="grid g4" id="casinoGrid"></div>
+</section>
+<section class="screen hidden" id="screen-gems">
+<div class="section-title">💎 Апгрейдер <span class="title-line"></span></div>
+<div class="section-sub">Гемы — особая валюта. Их добывают в «Кодовой лотерее» (555 выигрышных 3-значных кодов) и из редких трофеев, а тратят здесь — на постоянные улучшения охотника.</div>
+<div class="card card-pad" style="margin-bottom:14px" id="gemsBalance"></div>
+<div class="h2-sub">Улучшения за гемы</div>
+<div class="grid g2" id="gemUpgGrid"></div>
+<div class="h2-sub">Кодовая лотерея: угадай 3 цифры</div>
+<div class="card card-pad" id="gemCodePanel"></div>
 </section>
 <section class="screen hidden" id="screen-stock">
 <div class="section-title">Лесная биржа <span class="title-line"></span></div>
@@ -597,6 +610,10 @@ function defaultState(){
 return {
 version:1,
 coins:50,
+gems:0,
+gemCodes:null,
+gemUpg:{dmg:0,luck:0,energy:0,crit:0},
+gemTries:0,
 xp:0,
 level:1,
 energy:100,energyMax:100,
@@ -726,6 +743,7 @@ pop(){ tone(440, 0.05, 'sine', 0.1); }
 };
 const XP_NEED=lvl=> Math.floor(60 * Math.pow(lvl,1.55));
 function addXp(n){
+if(n>0 && typeof gemMults==='function'){ n = Math.round(n * gemMults().luck); }
 S.xp+=n;
 let up=false;
 while(S.xp >=XP_NEED(S.level)){
@@ -744,6 +762,7 @@ checkAchievements();
 }
 function applyLevelUpExtras(up){ }
 function addCoins(n,reason){
+if(n>0 && typeof gemMults==='function'){ n = Math.round(n * gemMults().luck); }
 S.coins+=n;
 S.stats.maxCoins=Math.max(S.stats.maxCoins,S.coins);
 if(n>0 && reason==='trophy') sfx.coin();
@@ -822,6 +841,7 @@ return m;
 function closeModal(){ const m=$('modalBack'); if(m) m.remove(); }
 function renderHUD(){
 $('hudCoins').textContent = fmt(S.coins);
+const hg = $('hudGems'); if(hg) hg.textContent = fmt(S.gems||0);
 $('hudAmmo').textContent = S.ammo;
 $('hudDarts').textContent = S.darts;
 $('hudFeed').textContent = S.feed;
@@ -839,7 +859,7 @@ $('xpBar').style.width = clamp(S.xp/need*100,0,100) + '%';
 const ep=S.energyMax? clamp(S.energy/S.energyMax*100,0,100): 0;
 $('energyBarBig').style.width = ep + '%';
 }
-const NAV = ['hunt','trap','craft','boss','event','pen','codex','trophies','market','casino','stock','trade','mod','stats'];
+const NAV = ['hunt','trap','craft','boss','event','pen','codex','trophies','market','casino','gems','stock','trade','mod','stats'];
 function todayKey(){ const d=new Date(); return d.getFullYear()+'-'+(d.getMonth()+1)+'-'+d.getDate(); }
 function switchScreen(name){
 NAV.forEach(s=>{
@@ -853,6 +873,7 @@ if(name==='codex') renderCodex();
 if(name==='trophies') renderTrophies();
 if(name==='market') renderMarket();
 if(name==='casino') renderCasino();
+if(name==='gems') renderGems();
 if(name==='stock') renderStock();
 if(name==='trade') renderTrade();
 if(name==='trap') renderTraps();
@@ -1158,6 +1179,12 @@ xp = Math.round(xp * privilegeBonus('xpMult'));
 addCoins(coins, 'trophy');
 S.stats.income+=coins;
 addXp(xp);
+try{
+if(typeof gemDropFor==='function'){
+const g=gemDropFor(sp.a.rare);
+if(g)addGems(g);
+}
+}catch(e){}
 codexTaken(sp.id);
 const item=trophyItemFor(sp.a);
 addItem(item.id,1);
@@ -1238,6 +1265,11 @@ const sx=40,sy=hunt.mouse.y;
 const tx=hunt.mouse.x,ty=hunt.mouse.y;
 let dmg=w.dmg;
 dmg *= privilegeBonus('dmgBoost');
+try{
+const gm=gemMults();
+dmg *=gm.dmg;
+if(gm.crit > 0 && Math.random() < gm.crit){ dmg *= 3; toast('💥 Крит!','good'); }
+}catch(e){}
 if(gearCount('boneTips')>0 && gearWear('boneTips')>=30) dmg += 0.5;
 spawnProjectile(sx,sy,tx,ty,dmg,w.spread,false);
 renderHUD();
@@ -1762,6 +1794,7 @@ S.bossDefeated+=1;
 S.coins+=BOSS.baseReward;
 S.stats.income+=BOSS.baseReward;
 addXp(200);
+try{ addGems(BOSS.rank==='SSS'? 10 : BOSS.rank==='SS'? 6 : 3); }catch(e){}
 toast('👹 '+BOSS.name+' повержен! +'+BOSS.baseReward+' 🪙, +200 XP', 'good');
 sfx.level();
 S.bossCooldown=600;
@@ -3148,6 +3181,203 @@ h=Math.imul(h,16777619);
 }
 return(h >>> 0)/ 4294967295;
 }
+const GEM_CODE_TOTAL=555;
+const GEM_CODE_REWARD=10;
+const GEM_CODE_TRIES_DAILY=15;
+const GEM_UPG=[
+{id:'dmg',    name:'Острый глаз',    emoji:'🎯', max:20, baseCost:3,  step:2, desc:'+15% урона за уровень (постоянно, и в 2D, и в 3D).'},
+{id:'crit',   name:'Критический удар', emoji:'💥', max:10, baseCost:8, step:4, desc:'+4% шанса крита (×3 урона) за уровень.'},
+{id:'luck',   name:'Удача охотника', emoji:'🍀', max:20, baseCost:4,  step:2, desc:'+10% монет и опыта за добычу за уровень.'},
+{id:'energy', name:'Живучесть',      emoji:'⚡', max:15, baseCost:5,  step:3, desc:'+5 к максимуму энергии за уровень.'}
+];
+function gemUpgCost(u,lvl){ return u.baseCost+u.step * lvl; }
+function gemUpgLevel(id){ return(S.gemUpg && S.gemUpg[id])|| 0; }
+function gemMults(){
+return {
+dmg: 1 + 0.15 * gemUpgLevel('dmg'),
+crit: 0.04 * gemUpgLevel('crit'),
+luck: 1 + 0.10 * gemUpgLevel('luck'),
+energyBonus: 5 * gemUpgLevel('energy')
+};
+}
+function addGems(n){
+S.gems=Math.max(0,(S.gems||0)+n);
+if(n>0){ sfx.gain(); toast('💎 +'+n+' гемов','good'); }
+save(); renderHUD();
+if(!$('screen-gems').classList.contains('hidden')) renderGems();
+}
+function gemDropFor(rare){
+const r=rare || 1;
+const chance=r >=5 ? 0.9 : r >=4 ? 0.45 : r >=3 ? 0.2 :(r >=2 ? 0.07 : 0.02);
+if(Math.random()< chance)return(r >=6 ? 3 : r >=5 ? 2 : 1);
+return 0;
+}
+function spendGems(n){
+if((S.gems||0)< n)return false;
+S.gems -=n; save(); renderHUD(); return true;
+}
+function pad3(n){ return String(n).padStart(3,'0'); }
+function gemCodesInit(){
+if(S.gemCodes && Array.isArray(S.gemCodes.codes)&& S.gemCodes.codes.length===GEM_CODE_TOTAL)return;
+const pool=[];
+for(let i=0;i<1000;i++)pool.push(i);
+for(let i=pool.length-1;i>0;i--){ const j=Math.floor(Math.random()*(i+1)); const t=pool[i]; pool[i]=pool[j]; pool[j]=t; }
+S.gemCodes={ codes: pool.slice(0,GEM_CODE_TOTAL).map(pad3),used: [] };
+save();
+}
+function gemCodesUsed(){ return(S.gemCodes && Array.isArray(S.gemCodes.used))? S.gemCodes.used : []; }
+function gemCodesLeft(){
+gemCodesInit();
+const used=new Set(gemCodesUsed());
+return S.gemCodes.codes.filter(c=>!used.has(c)).length;
+}
+function gemTryCode(code){
+gemCodesInit();
+code = pad3(String(code||'').replace(/\D/g,'').slice(0,3));
+if(code.length !== 3) return {ok:false, reason:'Введи три цифры'};
+if(!S.gemCodes.codes.includes(code)) return {ok:false, reason:'Код «'+code+'» — не выигрышный. Попробуй другой.'};
+if(gemCodesUsed().includes(code)) return {ok:false, reason:'Код «'+code+'» уже выигрывал ранее.'};
+S.gemCodes.used.push(code);
+S.gemTries=(S.gemTries||0)+1;
+addGems(GEM_CODE_REWARD);
+save();
+if(!$('screen-gems').classList.contains('hidden')) renderGems();
+return {ok:true,code,reward: GEM_CODE_REWARD};
+}
+let gemDigitPadBound=false;
+if(!window.__gemPadDigits) window.__gemPadDigits = ['', '', ''];
+function renderGems(){
+gemCodesInit();
+const bal = $('gemsBalance');
+if(bal){
+const left=gemCodesLeft();
+    bal.innerHTML = `
+<div style="display:flex;gap:16px;flex-wrap:wrap;align-items:center;justify-content:space-between">
+<div style="font-size:16px">💎 Гемов: <b id="gemsCount" style="color:#7ee7ff">${fmt(S.gems||0)}</b></div>
+<div class="small-note">Выигрышных кодов осталось: <b>${left}</b> из ${GEM_CODE_TOTAL} · попыток всего: ${fmt(S.gemTries||0)}</div>
+      </div>`;
+}
+const grid = $('gemUpgGrid');
+if(grid){
+grid.innerHTML = '';
+GEM_UPG.forEach(u=>{
+const lvl=gemUpgLevel(u.id);
+const maxed=lvl >=u.max;
+const cost=gemUpgCost(u,lvl);
+const card = el('div','card loc-card','');
+      card.innerHTML = `
+<div style="display:flex;align-items:center;gap:10px">
+<span style="font-size:28px">${u.emoji}</span>
+<div style="flex:1">
+<div style="font-family:Georgia,serif;font-size:14px;color:var(--amber2);letter-spacing:.5px">${u.name}
+<span class="small-note">· ур. ${lvl}/${u.max}</span></div>
+<div class="small-note" style="margin-top:2px">${u.desc}</div>
+</div>
+</div>
+<div class="progress" style="margin-top:8px"><i style="width:${Math.round(lvl/u.max*100)}%;background:linear-gradient(90deg,#22d3ee,#7ee7ff)"></i></div>
+<div style="margin-top:8px">
+${maxed
+? '<span class="btn btn-dark btn-sm" disabled>Максимум</span>'
+            : `<button class="btn btn-primary btn-sm act-gemupg" data-u="${u.id}">Улучшить — ${cost} 💎</button>`}
+        </div>`;
+grid.appendChild(card);
+});
+grid.querySelectorAll('.act-gemupg').forEach(b=>{
+b.addEventListener('click', ()=>{
+const u=GEM_UPG.find(x=>x.id===b.dataset.u); if(!u)return;
+const lvl=gemUpgLevel(u.id);
+if(lvl >=u.max)return;
+const cost=gemUpgCost(u,lvl);
+if(!spendGems(cost)) return toast('Не хватает гемов 💎','bad');
+S.gemUpg[u.id]=lvl+1;
+if(u.id === 'energy') S.energyMax = (S.energyMax||100) + 5;
+save(); renderHUD(); renderXP(); renderGems();
+toast(u.emoji+' '+u.name+' улучшен до ур. '+(lvl+1),'good');
+sfx.gain();
+});
+});
+}
+renderGemCodePanel();
+}
+function renderGemCodePanel(){
+const panel = $('gemCodePanel');
+if(!panel)return;
+const d = (typeof window.__gemPadDigits === 'object' && window.__gemPadDigits) ? window.__gemPadDigits : ['', '', ''];
+  panel.innerHTML = `
+<div style="display:flex;gap:12px;flex-wrap:wrap;align-items:center">
+<div style="flex:1;min-width:220px">
+<div class="loc-name" style="font-size:14px">Ввод 3 цифр</div>
+<div class="small-note" style="margin-top:4px">${GEM_CODE_TOTAL} кодов из 1000 выигрышные и дают +${GEM_CODE_REWARD} 💎 каждый. Один и тот же код выигрывает только раз.</div>
+</div>
+</div>
+<div style="display:flex;gap:12px;justify-content:center;margin:14px 0 10px">
+<div class="gem-slot" data-i="0" style="width:64px;height:76px;border-radius:16px;border:2px solid rgba(255,255,255,.22);background:rgba(0,0,0,.3);display:flex;align-items:center;justify-content:center;font-size:36px;font-weight:700">${d[0]||''}</div>
+<div class="gem-slot" data-i="1" style="width:64px;height:76px;border-radius:16px;border:2px solid rgba(255,255,255,.22);background:rgba(0,0,0,.3);display:flex;align-items:center;justify-content:center;font-size:36px;font-weight:700">${d[1]||''}</div>
+<div class="gem-slot" data-i="2" style="width:64px;height:76px;border-radius:16px;border:2px solid rgba(255,255,255,.22);background:rgba(0,0,0,.3);display:flex;align-items:center;justify-content:center;font-size:36px;font-weight:700">${d[2]||''}</div>
+</div>
+<div style="display:grid;grid-template-columns:repeat(3,1fr);gap:10px;max-width:360px;margin:0 auto">
+      ${['1','2','3','4','5','6','7','8','9','⌫','0','✎'].map(k=>`<button class="btn ${k==='⌫'||k==='✎' ? 'btn-dark' : 'btn-primary'} gem-key" data-k="${k}" style="padding:14px 0;font-size:20px">${k}</button>`).join('')}
+</div>
+<div style="display:flex;gap:10px;max-width:360px;margin:12px auto 0">
+<button class="btn btn-dark" style="flex:1" id="gemCodeClear">Очистить</button>
+<button class="btn btn-primary" style="flex:1" id="gemCodeCheck" ${d.some(x=>!x) ? 'disabled' : ''}>Проверить</button>
+</div>
+    <div class="msg" id="gemCodeMsg" style="text-align:center;margin-top:12px;min-height:20px;font-weight:600;color:var(--amber2)"></div>`;
+const setDigits=(arr)=>{ window.__gemPadDigits=arr; renderGemCodePanel(); };
+const press=(digit)=>{
+const cur = (window.__gemPadDigits||['','','']).slice();
+const idx=cur.findIndex(v=>!v);
+if(idx===-1)return;
+cur[idx]=digit; setDigits(cur);
+};
+const backspace=()=>{
+const cur = (window.__gemPadDigits||['','','']).slice();
+let idx=-1; for(let i=0;i<3;i++)if(cur[i])idx=i;
+if(idx === -1) cur = ['','','']; else cur[idx] = '';
+setDigits(cur);
+};
+const clearAll = ()=>{ setDigits(['','','']); };
+panel.querySelectorAll('.gem-key').forEach(btn=>{
+btn.addEventListener('click', ()=>{
+const k=btn.dataset.k;
+if(k === '⌫') backspace();
+else if(k === '✎') clearAll();
+else press(k);
+});
+});
+const clr = $('gemCodeClear'); if(clr) clr.addEventListener('click', clearAll);
+const chk = $('gemCodeCheck');
+if(chk) chk.addEventListener('click', ()=>{
+const cur = window.__gemPadDigits||['','',''];
+const code = cur.join('');
+if(code.length < 3)return;
+const res=gemTryCode(code);
+const msgEl = $('gemCodeMsg');
+if(res.ok){
+setDigits(['','','']);
+const m = $('gemCodeMsg');
+if(m){ m.textContent = '🎉 Выигрыш! Код «'+res.code+'» дал +'+res.reward+' 💎'; m.style.color = '#34d399'; }
+sfx.level();
+toast('🎉 Выигрышный код! +'+res.reward+' 💎','good');
+} else {
+if(msgEl){ msgEl.textContent = '❌ '+res.reason; msgEl.style.color = '#f87171'; }
+sfx.error();
+}
+});
+if(!gemDigitPadBound){
+gemDigitPadBound=true;
+window.addEventListener('keydown', (e)=>{
+if($('screen-gems').classList.contains('hidden')) return;
+if(e.ctrlKey || e.altKey || e.metaKey)return;
+const tag = (e.target && e.target.tagName) ? e.target.tagName.toLowerCase() : '';
+if(tag === 'input' || tag === 'textarea') return;
+if(e.key >= '0' && e.key <= '9'){ e.preventDefault(); const cur=(window.__gemPadDigits||['','','']).slice(); const i=cur.findIndex(v=>!v); if(i>=0){ cur[i]=e.key; window.__gemPadDigits=cur; renderGemCodePanel(); } }
+else if(e.key === 'Backspace'){ e.preventDefault(); const cur=(window.__gemPadDigits||['','','']).slice(); let i=-1; for(let j=0;j<3;j++) if(cur[j]) i=j; if(i===-1) window.__gemPadDigits=['','','']; else cur[i]=''; window.__gemPadDigits=cur; renderGemCodePanel(); }
+else if(e.key === 'Escape'){ e.preventDefault(); window.__gemPadDigits=['','','']; renderGemCodePanel(); }
+else if(e.key === 'Enter'){ e.preventDefault(); const b=$('gemCodeCheck'); if(b && !b.disabled) b.click(); }
+});
+}
+}
 function renderCasino(){
 const grid = $('casinoGrid');
 grid.innerHTML='';
@@ -3452,6 +3682,7 @@ function showAdminPanel(){
 <div class="card card-pad" style="background:var(--card)">
 <div class="loc-name" style="font-size:14px;margin-bottom:8px">Ресурсы</div>
 <div class="admin-field"><label>Монеты</label><input type="number" id="admCoins" min="0"></div>
+<div class="admin-field"><label>💎 Гемы</label><input type="number" id="admGems" min="0"></div>
 <div class="admin-field"><label>Энергия</label><input type="number" id="admEnergy" min="0" max="1000"></div>
 <div class="admin-field"><label>Макс. энергия</label><input type="number" id="admEnergyMax" min="10"></div>
 <div class="admin-field"><label>Патроны</label><input type="number" id="admAmmo" min="0"></div>
@@ -3490,6 +3721,7 @@ function showAdminPanel(){
     </div>`);
 const fill=()=>{
 $('admCoins').value = S.coins;
+if($('admGems')) $('admGems').value = S.gems||0;
 $('admEnergy').value = Math.floor(S.energy);
 $('admEnergyMax').value = S.energyMax;
 $('admAmmo').value = S.ammo;
@@ -3534,6 +3766,7 @@ $('admClose').addEventListener('click', ()=> closeModal());
 $('admClose2').addEventListener('click', ()=> closeModal());
 $('admApplyRes').addEventListener('click', ()=>{
 S.coins = Math.max(0, parseInt($('admCoins').value)||0);
+if($('admGems')) S.gems = Math.max(0, parseInt($('admGems').value)||0);
 S.energy = clamp(Number($('admEnergy').value)||0, 0, S.energyMax);
 S.energyMax = Math.max(10, Number($('admEnergyMax').value)||10);
 S.ammo = Math.max(0, parseInt($('admAmmo').value)||0);
@@ -3658,6 +3891,9 @@ function initAll(){
 S=tryLoad()|| freshState();
 if(!S.stats){ S.stats={totalTaken:0,totalShots:0,totalHits:0,totalLive:0,totalPlaced:0,maxCoins:S.coins,maxLevel:S.level,expenses:0,income:0,hunts:0,legendSeen:0,codexCount:0,achievements:{},weaponsOwned:1,penTotalEarned:0}; }
 if(S.lures===undefined)S.lures=0;
+if(S.gems===undefined)S.gems=0;
+if(!S.gemUpg || typeof S.gemUpg!=='object') S.gemUpg = {dmg:0, luck:0, energy:0, crit:0};
+if(S.gemTries===undefined)S.gemTries=0;
 if(!S.luresInv)S.luresInv={lure:0,lureRare:0,lureLegend:0};
 if(S.traps===undefined)S.traps={};
 if(S.trapParts===undefined)S.trapParts={};
@@ -4702,6 +4938,7 @@ $('chatSend').addEventListener('click', send);
 $('chatInput').addEventListener('keydown', e=>{ if(e.key==='Enter') send(); });
 }
 initAll();
+try{ gemCodesInit(); renderGems(); }catch(e){ console.warn('gems init', e); }
 setInterval(()=>{ if(S){ tickStocks(); } },20000);
 setInterval(()=>{ if(S){ tickAuctions(); } },1000);
 setInterval(()=>{ if(S && S.bossCooldown>0){ S.bossCooldown--; if(S.bossCooldown%10===0){ save(); renderBoss(); } } },1000);
@@ -5322,6 +5559,11 @@ let dmg=1;
 const w=weaponById(S.weapon);
 if(w.dmg)dmg=w.dmg;
 dmg *= privilegeBonus('dmgBoost');
+try{
+const gm=gemMults();
+dmg *=gm.dmg;
+if(gm.crit > 0 && Math.random() < gm.crit){ dmg *= 3; HUD3D.msg('💥 Крит!'); }
+}catch(e){}
 if(gearCount('boneTips')>0 && gearWear('boneTips')>=30) dmg += 0.5;
 return dmg;
 }
@@ -5523,7 +5765,9 @@ if(ev && ev.effect.coinMult)coins=Math.round(coins*ev.effect.coinMult);
 if(ev && ev.effect.xpMult)xp=Math.round(xp*ev.effect.xpMult);
 coins = Math.round(coins*privilegeBonus('coinMult'));
 xp = Math.round(xp*privilegeBonus('xpMult'));
-addCoins(coins,'trophy'); S.stats.income += coins; addXp(xp); codexTaken(sp.id);
+addCoins(coins,'trophy'); S.stats.income += coins; addXp(xp);
+try{ if(typeof gemDropFor==='function'){ const g = gemDropFor(sp.a.rare); if(g) addGems(g); } }catch(e){}
+codexTaken(sp.id);
 const item=trophyItemFor(sp.a); addItem(item.id,1);
 if(sp.a.rare>=5)S.stats.legendSeen+=1;
 renderPen(); renderInventory(); checkAchievements(); save();
@@ -5570,6 +5814,7 @@ S.bossDefeated+=1;
 S.coins+=BOSS.baseReward;
 S.stats.income+=BOSS.baseReward;
 addXp(200);
+try{ addGems(BOSS.rank==='SSS'? 10 : BOSS.rank==='SS'? 6 : 3); }catch(e){}
 sfx.level();
 S.bossCooldown=600;
 modLogAdd('Босс '+BOSS.name+' повержён');
@@ -5874,7 +6119,7 @@ const BG3D_LABELS={
 hunt:'3D · охотничьи угодья', trap:'3D · мастерская ловушек', craft:'3D · мастерская крафта',
 boss:'3D · логово босса', event:'3D · ежедневный ивент', pen:'3D · вольер',
 codex:'3D · кодекс', trophies:'3D · зал трофеев', market:'3D · рынок',
-casino:'3D · лотерея', stock:'3D · биржа', trade:'3D · торги',
+casino:'3D · лотерея', gems:'3D · апгрейдер', stock:'3D · биржа', trade:'3D · торги',
 mod:'3D · модерация', stats:'3D · журнал'
 };
 function bg3dScene(bg,fogRange){
